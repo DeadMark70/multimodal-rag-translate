@@ -16,12 +16,17 @@ from typing import Dict, Any
 
 # Local application
 from core.providers import DatalabProvider, ProviderError, get_datalab_provider
+from core.runtime_config import get_runtime_provider_config
 
 # Configure logging
 logger = logging.getLogger(__name__)
 
-# Mode Configuration
-USE_LOCAL_MARKER = os.getenv("USE_LOCAL_MARKER", "true").lower() in ("true", "1", "yes")
+# Explicit module overrides are supported for embedded callers and tests.
+USE_LOCAL_MARKER: bool | None = None
+
+
+def _is_local_marker_enabled() -> bool:
+    return get_runtime_provider_config().use_local_marker if USE_LOCAL_MARKER is None else USE_LOCAL_MARKER
 
 
 def _build_markdown_with_page_markers(api_response: Dict[str, Any]) -> str:
@@ -133,7 +138,7 @@ def initialize_predictor() -> None:
     
     This function should be called from main.py's startup event.
     """
-    if USE_LOCAL_MARKER:
+    if _is_local_marker_enabled():
         logger.info("PDF OCR mode: LOCAL MARKER (free, on-device)")
         # Check if marker is available
         try:
@@ -183,7 +188,7 @@ def ocr_service_sync(pdf_path: str, datalab_provider: DatalabProvider | None = N
         raise FileNotFoundError(f"PDF file not found: {pdf_path}")
 
     # Choose OCR method
-    if USE_LOCAL_MARKER:
+    if _is_local_marker_enabled():
         return _ocr_with_local_marker(pdf_path)
     else:
         return _ocr_with_datalab_api(pdf_path, datalab_provider=datalab_provider)

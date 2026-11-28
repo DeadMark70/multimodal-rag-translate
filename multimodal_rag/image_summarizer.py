@@ -20,6 +20,8 @@ from langchain_core.messages import HumanMessage
 
 # Local application
 from core.providers import get_llm
+from core.llm_response import final_answer_text
+from core.runtime_config import get_runtime_provider_config
 from core.llm_usage_context import llm_accounting_phase
 from .schemas import VisualElement, VisualElementType
 
@@ -236,7 +238,7 @@ class ImageSummarizer:
                 llm = get_llm("image_caption")
                 with llm_accounting_phase("visual_verification"):
                     response = await llm.ainvoke([message])
-                element.summary = response.content
+                element.summary = final_answer_text(response)
                 
                 # 5. 儲存到快取
                 if img_hash:
@@ -264,7 +266,7 @@ class ImageSummarizer:
         Returns:
             帶有摘要的視覺元素列表
         """
-        if not elements:
+        if not elements or get_runtime_provider_config().image_caption_provider == "disabled":
             return elements
 
         # 過濾出 FIGURE 類型的元素數量
@@ -354,6 +356,8 @@ class ImageSummarizer:
             ValueError: 問題為空
         """
         # 驗證輸入
+        if get_runtime_provider_config().image_caption_provider == "disabled":
+            return "Visual verification disabled in current privacy mode"
         if not specific_question or len(specific_question.strip()) < 3:
             raise ValueError("具體問題不能為空或過短")
         
@@ -390,7 +394,7 @@ class ImageSummarizer:
                     response = await llm.ainvoke([message])
                 
                 logger.info(f"Re-examined image: {os.path.basename(image_path)}")
-                return response.content
+                return final_answer_text(response)
                 
             except (RuntimeError, ValueError) as e:
                 logger.error(f"Failed to re-examine image: {e}")

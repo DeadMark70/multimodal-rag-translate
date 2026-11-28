@@ -19,7 +19,9 @@ from typing import Any, Literal, Optional
 
 # Third-party
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.language_models import BaseChatModel
 
+from core.runtime_config import GOOGLE_CHAT_MODEL, get_runtime_provider_config, resolve_provider_for_purpose
 from core.llm_usage_callback import EvaluationUsageCallback
 from evaluation.model_capabilities import get_thinking_capability
 
@@ -56,7 +58,7 @@ _MODEL_BY_PURPOSE: dict[str, str] = {
 
 # Default model for all other purposes
 _DEFAULT_MODEL = "gemini-2.5-flash-lite"
-_CHAT_MODEL = "gemini-3.1-flash-lite"
+_CHAT_MODEL = GOOGLE_CHAT_MODEL
 
 # Session-wide override for testing
 _session_model_override: Optional[str] = None
@@ -128,6 +130,15 @@ def current_llm_runtime_overrides() -> dict[str, Any]:
 
 async def chat_llm_settings() -> AsyncIterator[None]:
     """Apply chat-only settings for the lifetime of an HTTP request/stream."""
+    runtime = get_runtime_provider_config()
+    if runtime.chat_llm_provider == "openai_compatible":
+        with llm_runtime_override(
+            clear=("temperature", "top_p", "top_k", "thinking_level", "thinking_budget", "thinking_enabled"),
+            provider=runtime.chat_llm_provider,
+            model_name=runtime.chat_llm_model, chat_request=True, include_thoughts=False,
+        ):
+            yield
+        return
     with llm_runtime_override(
         clear=("temperature", "top_p", "top_k", "thinking_budget"),
         model_name=_CHAT_MODEL,
@@ -154,6 +165,12 @@ def get_graph_rag_model_name(
     model_name: Optional[str] = None,
 ) -> str:
     """Return the effective GraphRAG model name for persisted run metadata."""
+    runtime = get_runtime_provider_config()
+    provider, configured_model = resolve_provider_for_purpose(
+        purpose, chat_request=bool(_runtime_llm_overrides.get().get("chat_request")), config=runtime,
+    )
+    if provider == "openai_compatible":
+        return configured_model
     return _resolve_model_name(purpose, model_name=model_name)
 
 
@@ -302,7 +319,11 @@ def _get_llm_cached(
     include_thoughts: Optional[bool],
     thinking_level: Optional[str],
     chat_request: bool = False,
-) -> ChatGoogleGenerativeAI:
+    provider: str = "google",
+    base_url: str = "",
+    api_key: str = "",
+    timeout_seconds: float = 120,
+) -> BaseChatModel:
     """
     Returns a cached LLM instance for a specific purpose.
 
@@ -327,6 +348,16 @@ def _get_llm_cached(
         config["include_thoughts"] = include_thoughts
     if thinking_level is not None:
         config["thinking_level"] = thinking_level
+
+    if provider == "openai_compatible":
+        from langchain_openai import ChatOpenAI
+
+        options = {key: config[key] for key in ("temperature", "top_p", "max_retries") if key in config}
+        return ChatOpenAI(
+            model=model_name, base_url=base_url, api_key=api_key, timeout=timeout_seconds,
+            max_tokens=config["max_output_tokens"], **options,
+            callbacks=[EvaluationUsageCallback(purpose=purpose, provider=provider, model_name=model_name)],
+        )
 
     if chat_request:
         # Override purpose defaults and nested phase settings only for chat.
@@ -366,7 +397,7 @@ def _get_llm_cached(
     )
 
 
-def get_llm(purpose: LLMPurpose, model_name: str = None) -> ChatGoogleGenerativeAI:
+def get_llm(purpose: LLMPurpose, model_name: str = None) -> BaseChatModel:
     """
     Returns a cached LLM instance for a specific purpose.
 
@@ -378,6 +409,15 @@ def get_llm(purpose: LLMPurpose, model_name: str = None) -> ChatGoogleGenerative
         overrides.get("model_name") if "thinking_enabled" in overrides else None
     )
     effective_model = setup_model or model_name or overrides.get("model_name")
+    runtime = get_runtime_provider_config()
+    chat_request = bool(overrides.get("chat_request"))
+    provider, configured_model = resolve_provider_for_purpose(purpose, chat_request=chat_request, config=runtime)
+    if provider == "openai_compatible":
+        effective_model = configured_model
+    elif chat_request and runtime.chat_llm_provider != "google":
+        # A hybrid chat may explicitly use Google for visual verification.
+        effective_model = model_name
+        chat_request = False
     return _get_llm_cached(
         purpose=purpose,
         model_name=effective_model,
@@ -389,7 +429,11 @@ def get_llm(purpose: LLMPurpose, model_name: str = None) -> ChatGoogleGenerative
         thinking_budget=overrides.get("thinking_budget"),
         include_thoughts=overrides.get("include_thoughts"),
         thinking_level=overrides.get("thinking_level"),
-        chat_request=bool(overrides.get("chat_request", False)),
+        chat_request=chat_request,
+        provider=provider,
+        base_url=runtime.llm_base_url if provider == "openai_compatible" else "",
+        api_key=runtime.llm_key if provider == "openai_compatible" else "",
+        timeout_seconds=runtime.timeout,
     )
 
 

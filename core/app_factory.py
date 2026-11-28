@@ -28,6 +28,7 @@ from core.errors import (
 )
 from core.health import health_router, set_readiness
 from core.providers import configure_providers
+from core.runtime_config import get_public_runtime_profile, get_runtime_provider_config
 from core.request_audit import request_context_middleware
 
 logger = logging.getLogger(__name__)
@@ -205,6 +206,10 @@ async def app_lifespan(app: FastAPI) -> AsyncIterator[None]:
     from evaluation.job_worker import get_evaluation_job_worker
 
     logger.info("=== Application Startup ===")
+    if not _should_use_fake_providers():
+        profile = get_public_runtime_profile(get_runtime_provider_config())
+        logger.info("AI runtime mode=%s chat=%s embeddings=%s local_ai_verified=%s",
+                    profile.privacy_mode, profile.chat_provider, profile.embedding_provider, profile.local_ai_verified)
     _ensure_base_directories()
     _initialize_external_clients(app)
     await init_db()

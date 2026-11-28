@@ -115,6 +115,11 @@ class SubQueryDecomposer:
         ]
         try:
             llm = self._get_llm()
+            from core.structured_output import invoke_pydantic_structured, is_local_llm
+
+            if is_local_llm(llm):
+                parsed, _ = await invoke_pydantic_structured(llm, SubQueryDecompositionResponse, messages)
+                return SubQueryDecompositionTrace(sub_queries=parsed.sub_queries[:3], prompt_messages=messages)
             if hasattr(llm, "with_structured_output"):
                 try:
                     response = await llm.with_structured_output(SubQueryDecompositionResponse).ainvoke(messages)

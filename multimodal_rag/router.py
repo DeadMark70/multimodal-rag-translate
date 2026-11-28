@@ -77,7 +77,7 @@ async def extract_from_pdf_endpoint(
             output_base_dir=doc_dir,
         )
 
-        # Phase 2: Summarization (async Gemini API)
+        # Phase 2: Summarization with the configured vision provider
         if extracted_doc.visual_elements:
             logger.info(
                 f"[Phase 2] Summarizing {len(extracted_doc.visual_elements)} visual elements"
@@ -165,7 +165,7 @@ async def delete_multimodal_document(
     # 1. Delete from RAG index (non-fatal if fails)
     try:
         await run_in_threadpool(
-            delete_document_from_knowledge_base, user_id, doc_id_str
+            delete_document_from_knowledge_base, user_id, doc_id_str, all_indexes=True
         )
         logger.info(f"RAG index entries deleted for doc {doc_id_str}")
     except Exception as e:

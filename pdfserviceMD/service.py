@@ -682,7 +682,7 @@ async def delete_user_document(
         )
 
     try:
-        await delete_document_from_knowledge_base_async(user_id, doc_id)
+        await delete_document_from_knowledge_base_async(user_id, doc_id, all_indexes=True)
     except (RuntimeError, ValueError) as exc:
         logger.warning("RAG deletion failed (non-fatal): %s", exc)
 

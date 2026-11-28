@@ -91,6 +91,9 @@ async def verify_image_details(
         - result: str - The visual analysis result (if success)
         - error: str - Error message (if failed)
     """
+    from core.runtime_config import get_runtime_provider_config
+    if get_runtime_provider_config().image_caption_provider == "disabled":
+        return {"success": False, "error": "Visual verification disabled in current privacy mode"}
     # 1. Validate and truncate question
     question = question.strip()[:200] if question else ""
     if len(question) < 3:

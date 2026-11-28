@@ -128,6 +128,13 @@ def convert_pdf_to_markdown_local(pdf_path: str) -> Tuple[str, int]:
         
         # Extract markdown and metadata
         markdown = result.markdown
+        from core.runtime_config import get_runtime_provider_config
+        if get_runtime_provider_config().privacy_mode == "local_ai_only":
+            from pathlib import Path
+            for name, image in (getattr(result, "images", None) or {}).items():
+                filename = Path(name)
+                if filename.name == name and filename.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+                    image.save(Path(pdf_path).parent / filename)
         
         # Try to get page count from result structure
         page_count = 1

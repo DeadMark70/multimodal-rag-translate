@@ -530,6 +530,33 @@
         }
       }
     },
+    "/rag/runtime-info": {
+      "get": {
+        "tags": [
+          "RAG Question Answering"
+        ],
+        "summary": "Runtime Info",
+        "description": "Return public deployment settings to authenticated chat clients.",
+        "operationId": "runtime_info_rag_runtime_info_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeInfoResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/rag/ask": {
       "post": {
         "tags": [
@@ -25147,6 +25174,86 @@
           "campaign_id"
         ],
         "title": "RunTraceResponse"
+      },
+      "RuntimeInfoResponse": {
+        "properties": {
+          "privacy_mode": {
+            "type": "string",
+            "enum": [
+              "cloud",
+              "hybrid_local_chat",
+              "local_ai_only"
+            ],
+            "title": "Privacy Mode"
+          },
+          "chat_provider": {
+            "type": "string",
+            "enum": [
+              "google",
+              "openai_compatible"
+            ],
+            "title": "Chat Provider"
+          },
+          "chat_model": {
+            "type": "string",
+            "title": "Chat Model"
+          },
+          "embedding_provider": {
+            "type": "string",
+            "enum": [
+              "google",
+              "openai_compatible"
+            ],
+            "title": "Embedding Provider"
+          },
+          "embedding_model": {
+            "type": "string",
+            "title": "Embedding Model"
+          },
+          "ocr_mode": {
+            "type": "string",
+            "enum": [
+              "local_marker",
+              "datalab"
+            ],
+            "title": "Ocr Mode"
+          },
+          "image_caption_mode": {
+            "type": "string",
+            "enum": [
+              "google",
+              "openai_compatible",
+              "disabled"
+            ],
+            "title": "Image Caption Mode"
+          },
+          "local_ai_verified": {
+            "type": "boolean",
+            "title": "Local Ai Verified"
+          },
+          "storage_locality": {
+            "type": "string",
+            "enum": [
+              "intranet",
+              "cloud",
+              "unconfigured"
+            ],
+            "title": "Storage Locality"
+          }
+        },
+        "type": "object",
+        "required": [
+          "privacy_mode",
+          "chat_provider",
+          "chat_model",
+          "embedding_provider",
+          "embedding_model",
+          "ocr_mode",
+          "image_caption_mode",
+          "local_ai_verified",
+          "storage_locality"
+        ],
+        "title": "RuntimeInfoResponse"
       },
       "SanitizedErrorRow": {
         "properties": {

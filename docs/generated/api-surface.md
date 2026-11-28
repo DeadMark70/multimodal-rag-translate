@@ -140,6 +140,7 @@ priced/unpriced call counts/reasons, alongside the complete-only cost_usd.
 | POST | `/rag/execute/stream` | `execute_research_plan_stream_rag_execute_stream_post` |
 | POST | `/rag/plan` | `generate_research_plan_rag_plan_post` |
 | POST | `/rag/research` | `research_question_rag_research_post` |
+| GET | `/rag/runtime-info` | `runtime_info_rag_runtime_info_get` |
 | GET | `/stats/dashboard` | `get_dashboard_stats_stats_dashboard_get` |
 <!-- END GENERATED OPENAPI ROUTES -->
 

@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from data_base.schemas import ChatMessage
 
 from core.providers import get_llm
+from core.runtime_config import get_runtime_provider_config, requires_google_api_key
 from data_base import rag_pipeline
 from data_base.rag_crag import CragRewriteMode
 from data_base.rag_graph_runtime import (
@@ -40,7 +41,7 @@ async def initialize_llm_service() -> None:
     """Pre-warm the legacy RAG model for startup compatibility."""
     global _llm_initialized
 
-    if not os.getenv("GOOGLE_API_KEY"):
+    if requires_google_api_key(get_runtime_provider_config()) and not os.getenv("GOOGLE_API_KEY"):
         logger.error("GOOGLE_API_KEY not set")
         raise RuntimeError("GOOGLE_API_KEY not configured")
 

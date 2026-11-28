@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import re
 from typing import Any
 
 
@@ -21,6 +22,14 @@ _NON_ANSWER_BLOCK_TYPES = frozenset(
 
 
 def final_answer_text(response: Any) -> str:
+    text = _visible_text(response)
+    if "<think>" in text.lower():
+        cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
+        return cleaned or text
+    return text
+
+
+def _visible_text(response: Any) -> str:
     """Return visible provider text without exposing reasoning or tool payloads.
 
     LangChain's ``AIMessage.text`` is the preferred projection when available.

@@ -445,11 +445,19 @@ class EntityRelationExtractor:
             extraction_profile=extraction_profile,
         ):
             llm = get_llm("graph_extraction")
-            try:
-                structured_llm = llm.bind(
-                    response_mime_type="application/json",
-                    response_json_schema=_StructuredExtractionPayload.model_json_schema(),
+            from core.structured_output import invoke_pydantic_structured, is_local_llm
+            from core.providers import bind_json_schema
+
+            if is_local_llm(llm):
+                payload, response = await invoke_pydantic_structured(
+                    llm, _StructuredExtractionPayload, [HumanMessage(content=prompt)],
                 )
+                _log_thinking_usage("Structured graph extraction", response)
+                return self._build_extraction_from_payload(
+                    payload, text=text, doc_id=doc_id, chunk_index=chunk_index, asset_links=asset_links,
+                )
+            try:
+                structured_llm = bind_json_schema(llm, schema=_StructuredExtractionPayload.model_json_schema())
                 response = await structured_llm.ainvoke([HumanMessage(content=prompt)])
                 _log_thinking_usage("Structured graph extraction", response)
                 payload = _coerce_structured_payload_from_response(response)

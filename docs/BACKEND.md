@@ -1,5 +1,56 @@
 # BACKEND
 
+## AI deployment profiles
+
+Set `PRIVACY_DEPLOYMENT_MODE` in the backend's `config.env` and restart the backend.
+The default is `cloud`. All profiles use the configured Supabase for authentication,
+document metadata and conversation history.
+
+| Mode | Chat and Agentic V10 | Other model calls and document processing |
+| --- | --- | --- |
+| `cloud` | Google Gemini | Existing provider settings, including the configured OCR service |
+| `hybrid_local_chat` | Local OpenAI-compatible chat endpoint | Embeddings, image understanding and background or evaluation tasks default to Google. OCR follows `USE_LOCAL_MARKER`. |
+| `local_ai_only` | Local OpenAI-compatible chat endpoint | Local generation, embeddings, retrieval, reranking and Marker OCR. Image captioning and visual verification use a local VLM when configured. |
+
+`airgapped_local` is accepted as an alias for `local_ai_only`. To enable local
+AI, serve the chosen chat and embedding models on the LAN, provision the local
+reranker weights and build the backend with
+`--build-arg REQUIREMENTS_FILE=requirements-local-marker.txt`. Set these values, keeping the provider
+overrides blank to use the mode defaults:
+
+```dotenv
+PRIVACY_DEPLOYMENT_MODE=local_ai_only
+USE_LOCAL_MARKER=true
+LOCAL_LLM_BASE_URL=http://127.0.0.1:11434/v1
+LOCAL_LLM_MODEL=qwen3:14b
+LOCAL_EMBEDDING_BASE_URL=http://127.0.0.1:11434/v1
+LOCAL_EMBEDDING_MODEL=bge-m3
+```
+
+When the backend runs in Compose and inference runs on the host, use
+`http://host.docker.internal:11434/v1` for both URLs and make the server
+reachable from the container. Set the corresponding local API keys if the
+server authenticates requests. To process figures, serve a vision-capable
+model at the chat endpoint and set `LOCAL_VLM_MODEL` to its model ID.
+Leaving it blank in local-only mode skips image summaries and retains text
+and table indexing. Structured output defaults to native JSON schema with
+validated JSON-object fallback. Use `LOCAL_LLM_STRUCTURED_OUTPUT_MODE=prompt_only`
+for inference servers that require JSON instructions in the prompt.
+
+After switching embeddings, re-index the documents and rebuild GraphRAG node
+vectors. Local document indexes use `rag_index_local_<model>` and record the
+provider, model and dimension. The Google index keeps its existing directory.
+GraphRAG falls back to lexical retrieval while its vector index is stale.
+
+Authenticated `GET /rag/runtime-info` exposes model IDs, provider names, OCR
+and caption modes. `local_ai_verified` reports successful validation of the
+local-only AI configuration. `storage_locality` is derived from the configured
+Supabase URL. Loopback, private IPs, Docker hostnames, single-label names and
+`.local` hosts report `intranet`, public hosts report `cloud`, and a missing
+or invalid URL reports `unconfigured`. The endpoint does not probe the model
+server or Supabase. Self-hosted Supabase deployment and disconnected end-to-end
+acceptance belong to Track C.
+
 ## V10 chat (2026-10-18)
 
 V10 streaming publishes the subqueries at retrieval start, then one

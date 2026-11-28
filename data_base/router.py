@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 # Local application
 from core.auth import get_current_user_id
+from core.runtime_config import RuntimeInfoResponse, get_public_runtime_profile, get_runtime_provider_config
 from core.errors import AppError, ErrorCode
 from core.llm_factory import chat_llm_settings
 from data_base.citations import build_source_details
@@ -291,6 +292,11 @@ async def on_startup_rag_init() -> None:
 
 
 # --- Endpoints ---
+
+@router.get("/runtime-info", response_model=RuntimeInfoResponse)
+async def runtime_info(user_id: str = Depends(get_current_user_id)) -> RuntimeInfoResponse:
+    """Return public deployment settings to authenticated chat clients."""
+    return get_public_runtime_profile(get_runtime_provider_config())
 
 @router.post("/ask", response_model=EnhancedAskResponse)
 async def ask_question_with_context(

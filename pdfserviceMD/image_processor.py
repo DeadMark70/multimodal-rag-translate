@@ -11,6 +11,7 @@ Phase 8: Image Pipeline Integration
 import logging
 import os
 import re
+from pathlib import Path
 from typing import List, Tuple, Optional
 from uuid import uuid4
 
@@ -84,6 +85,8 @@ def extract_images_from_markdown(
             else:
                 abs_path = os.path.normpath(os.path.join(base_dir, img_path))
 
+            if not Path(abs_path).resolve().is_relative_to(Path(base_dir).resolve()):
+                continue
             # Check file exists
             if not os.path.exists(abs_path):
                 logger.debug(f"Image not found: {abs_path}")

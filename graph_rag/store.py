@@ -867,6 +867,10 @@ class GraphStore:
 
     def get_node_vector_sync_status(self) -> NodeVectorSyncStatusResponse:
         """Return node-vector manual sync status snapshot."""
+        from graph_rag.node_vector_index import node_vector_model_changed
+
+        if self.node_vector_sync.state != "running" and node_vector_model_changed(self):
+            return self.node_vector_sync.model_copy(update={"index_state": "stale"})
         return self.node_vector_sync
 
     def set_node_vector_sync_status(

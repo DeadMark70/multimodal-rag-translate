@@ -3,7 +3,7 @@
 Manages per-user FAISS vector stores for RAG indexing and retrieval.
 Supports both traditional and semantic chunking methods.
 
-Uses Google Gemini Embedding API for vector generation.
+Uses the configured Google or local embedding service for vector generation.
 
 Architecture note:
 - runtime embedding creation is centralized in this module
@@ -15,6 +15,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
+from pathlib import Path
 import pickle
 import time
 from typing import List, Optional, Literal
@@ -31,9 +32,13 @@ from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.vectorstores import FAISS
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_core.embeddings import Embeddings
+from langchain_openai import OpenAIEmbeddings
 
 # Local application
 from core import uploads as upload_paths
+from core.runtime_config import get_local_embedding_index_slug, get_runtime_provider_config
+from data_base.embedding_index import EmbeddingMismatch, load_document_index, save_document_index
 from data_base.document_metadata import matches_document_id
 from data_base.word_chunk_strategy import split_markdown
 from multimodal_rag.schemas import ExtractedDocument
@@ -42,7 +47,7 @@ from multimodal_rag.schemas import ExtractedDocument
 logger = logging.getLogger(__name__)
 
 # Embedding model (shared globally - API based, no local model to load)
-global_embeddings_model: Optional[GoogleGenerativeAIEmbeddings] = None
+global_embeddings_model: Optional[Embeddings] = None
 
 # Chunking method type
 ChunkingMethod = Literal["recursive", "semantic"]
@@ -90,12 +95,15 @@ def get_user_vector_store_path(user_id: str) -> str:
     Returns:
         Path to user's rag_index folder.
     """
-    return upload_paths.get_rag_index_dir(user_id)
+    cfg = get_runtime_provider_config()
+    if cfg.embedding_provider == "google":
+        return upload_paths.get_rag_index_dir(user_id)
+    return os.path.join(upload_paths.get_user_upload_dir(user_id), "rag_index_local_" + get_local_embedding_index_slug(cfg.embedding_model))
 
 
 async def initialize_embeddings(embedding_model_name: str = "models/gemini-embedding-001") -> None:
     """
-    Initializes the Google Embedding model via API.
+    Initializes the configured embedding client.
 
     This should be called once during application startup.
 
@@ -109,6 +117,14 @@ async def initialize_embeddings(embedding_model_name: str = "models/gemini-embed
 
     if global_embeddings_model is not None:
         logger.info("Embedding model already initialized")
+        return
+
+    cfg = get_runtime_provider_config()
+    if cfg.embedding_provider == "openai_compatible":
+        global_embeddings_model = OpenAIEmbeddings(
+            model=cfg.embedding_model, base_url=cfg.embedding_base_url, api_key=cfg.embedding_key,
+            check_embedding_ctx_length=False, request_timeout=cfg.timeout,
+        )
         return
 
     api_key = os.getenv("GOOGLE_API_KEY")
@@ -128,7 +144,12 @@ async def initialize_embeddings(embedding_model_name: str = "models/gemini-embed
         raise RuntimeError(f"Embedding model initialization failed: {e}")
 
 
-def get_embeddings() -> Optional[GoogleGenerativeAIEmbeddings]:
+def reset_embeddings_for_tests() -> None:
+    global global_embeddings_model
+    global_embeddings_model = None
+
+
+def get_embeddings() -> Optional[Embeddings]:
     """
     Returns the global embeddings model.
 
@@ -136,7 +157,7 @@ def get_embeddings() -> Optional[GoogleGenerativeAIEmbeddings]:
     without triggering circular imports.
 
     Returns:
-        The global GoogleGenerativeAIEmbeddings instance, or None if not initialized.
+        The active embedding client, or None if not initialized.
     """
     return global_embeddings_model
 
@@ -222,7 +243,7 @@ def _add_documents_with_retry(
 
 def _create_faiss_with_retry(
     chunks: List[Document],
-    embeddings: GoogleGenerativeAIEmbeddings,
+    embeddings: Embeddings,
     max_retries: int = 3,
     base_delay: float = 30.0,
     transport_base_delay: float = 1.0,
@@ -309,13 +330,10 @@ def _persist_documents_to_user_index_sync(
     if os.path.exists(faiss_file):
         try:
             logger.info(f"Loading existing index for user {user_id}...")
-            vector_db = FAISS.load_local(
-                user_index_path,
-                global_embeddings_model,
-                index_name="index",
-                allow_dangerous_deserialization=True,
-            )
+            vector_db = load_document_index(FAISS, user_index_path, global_embeddings_model)
             _add_documents_with_retry(vector_db, documents_to_add)
+        except EmbeddingMismatch:
+            raise
         except (RuntimeError, OSError, pickle.UnpicklingError) as e:
             logger.warning(f"Error loading existing index: {e}, creating new one")
             vector_db = None
@@ -325,7 +343,7 @@ def _persist_documents_to_user_index_sync(
         vector_db = _create_faiss_with_retry(documents_to_add, global_embeddings_model)
 
     try:
-        vector_db.save_local(user_index_path, index_name="index")
+        save_document_index(vector_db, user_index_path)
         logger.info(f"Index saved to {user_index_path}")
     except (OSError, IOError) as e:
         logger.warning(f"Could not save FAISS index: {e}")
@@ -356,13 +374,10 @@ def _persist_hierarchical_index_sync(
     faiss_file = os.path.join(user_index_path, "index.faiss")
     if os.path.exists(faiss_file):
         try:
-            vector_db = FAISS.load_local(
-                user_index_path,
-                global_embeddings_model,
-                index_name="index",
-                allow_dangerous_deserialization=True,
-            )
+            vector_db = load_document_index(FAISS, user_index_path, global_embeddings_model)
             _add_documents_with_retry(vector_db, children)
+        except EmbeddingMismatch:
+            raise
         except (RuntimeError, OSError, pickle.UnpicklingError) as e:
             logger.warning(f"Error loading existing index: {e}")
             vector_db = None
@@ -371,7 +386,7 @@ def _persist_hierarchical_index_sync(
         vector_db = _create_faiss_with_retry(children, global_embeddings_model)
 
     try:
-        vector_db.save_local(user_index_path, index_name="index")
+        save_document_index(vector_db, user_index_path)
         logger.info(f"Indexed {len(children)} child chunks with hierarchical structure")
     except (OSError, IOError) as e:
         logger.warning(f"Could not save FAISS index: {e}")
@@ -426,13 +441,14 @@ async def add_visual_summaries_to_knowledge_base_async(
     )
 
 
-async def delete_document_from_knowledge_base_async(user_id: str, doc_id: str) -> bool:
+async def delete_document_from_knowledge_base_async(user_id: str, doc_id: str, *, all_indexes: bool = False) -> bool:
     """Delete document vectors without blocking the event loop."""
     return await _run_user_locked_vector_store_call(
         user_id,
         delete_document_from_knowledge_base,
         user_id,
         doc_id,
+        all_indexes=all_indexes,
     )
 
 
@@ -515,20 +531,17 @@ def index_extracted_document(user_id: str, doc: ExtractedDocument) -> None:
 
         if os.path.exists(faiss_file):
             logger.info(f"Loading existing index for user {user_id}...")
-            vector_db = FAISS.load_local(
-                user_index_path,
-                global_embeddings_model,
-                index_name="index",
-                allow_dangerous_deserialization=True
-            )
+            vector_db = load_document_index(FAISS, user_index_path, global_embeddings_model)
             vector_db.add_documents(documents_to_add)
         else:
             logger.info(f"Creating new index for user {user_id}...")
             vector_db = FAISS.from_documents(documents_to_add, global_embeddings_model)
 
-        vector_db.save_local(user_index_path, index_name="index")
+        save_document_index(vector_db, user_index_path)
         logger.info(f"Successfully indexed {len(documents_to_add)} documents")
 
+    except EmbeddingMismatch:
+        raise
     except (RuntimeError, OSError, pickle.PicklingError, ValueError) as e:
         logger.error(f"Indexing error: {e}", exc_info=True)
 
@@ -600,22 +613,19 @@ def add_visual_summaries_to_knowledge_base(
 
         if os.path.exists(faiss_file):
             # Append to existing index
-            vector_db = FAISS.load_local(
-                user_index_path,
-                global_embeddings_model,
-                index_name="index",
-                allow_dangerous_deserialization=True
-            )
+            vector_db = load_document_index(FAISS, user_index_path, global_embeddings_model)
             _add_documents_with_retry(vector_db, documents_to_add)
         else:
             # Create new index
             logger.info(f"Creating new index for user {user_id}")
             vector_db = _create_faiss_with_retry(documents_to_add, global_embeddings_model)
 
-        vector_db.save_local(user_index_path, index_name="index")
+        save_document_index(vector_db, user_index_path)
         logger.info(f"Successfully indexed {len(documents_to_add)} visual summaries")
         return len(documents_to_add)
 
+    except EmbeddingMismatch:
+        raise
     except (
         RuntimeError,
         OSError,
@@ -654,12 +664,7 @@ def get_user_retriever(user_id: str, k: int = 3, plain_mode: bool = False):
 
     try:
         # 1. Load FAISS (vector search)
-        vector_db = FAISS.load_local(
-            user_index_path,
-            global_embeddings_model,
-            index_name="index",
-            allow_dangerous_deserialization=True
-        )
+        vector_db = load_document_index(FAISS, user_index_path, global_embeddings_model)
         faiss_retriever = vector_db.as_retriever(search_kwargs={"k": k})
 
         if plain_mode:
@@ -683,6 +688,8 @@ def get_user_retriever(user_id: str, k: int = 3, plain_mode: bool = False):
         logger.debug(f"Loaded hybrid retriever for user {user_id}")
         return ensemble_retriever
 
+    except EmbeddingMismatch:
+        raise
     except (RuntimeError, OSError, pickle.UnpicklingError) as e:
         logger.error(f"Error loading user {user_id} index: {e}", exc_info=True)
         return None
@@ -697,12 +704,7 @@ def load_user_vector_documents(user_id: str) -> List[Document]:
     if not os.path.exists(os.path.join(user_index_path, "index.faiss")):
         return []
 
-    vector_db = FAISS.load_local(
-        user_index_path,
-        global_embeddings_model,
-        index_name="index",
-        allow_dangerous_deserialization=True,
-    )
+    vector_db = load_document_index(FAISS, user_index_path, global_embeddings_model)
     return list(vector_db.docstore._dict.values())
 
 
@@ -796,7 +798,7 @@ async def add_markdown_to_knowledge_base(
     )
 
 
-def delete_document_from_knowledge_base(user_id: str, doc_id: str) -> bool:
+def delete_document_from_knowledge_base(user_id: str, doc_id: str, *, all_indexes: bool = False) -> bool:
     """
     Deletes all vectors for a specific document from user's FAISS index.
 
@@ -811,34 +813,25 @@ def delete_document_from_knowledge_base(user_id: str, doc_id: str) -> bool:
     """
     global global_embeddings_model
 
-    user_index_path = get_user_vector_store_path(user_id)
-    faiss_file = os.path.join(user_index_path, "index.faiss")
-
-    if not os.path.exists(faiss_file):
-        logger.info(f"Index not found for user {user_id}, skipping")
-        return False
+    if all_indexes:
+        root = Path(upload_paths.get_user_upload_dir(user_id))
+        paths = [root / "rag_index", *root.glob("rag_index_local_*")]
+    else:
+        paths = [Path(get_user_vector_store_path(user_id))]
 
     try:
-        # 1. Load index
-        vector_db = FAISS.load_local(
-            user_index_path,
-            global_embeddings_model,
-            index_name="index",
-            allow_dangerous_deserialization=True
-        )
-
-        # 2. Find all vector IDs for this doc_id
-        ids_to_delete = []
-        for key, doc in vector_db.docstore._dict.items():
-            if matches_document_id(doc.metadata, doc_id):
-                ids_to_delete.append(key)
-
-        # 3. Execute deletion
-        if ids_to_delete:
-            logger.info(f"Deleting {len(ids_to_delete)} chunks for doc {doc_id}")
-            vector_db.delete(ids_to_delete)
-            vector_db.save_local(user_index_path, index_name="index")
-            logger.info("Index updated and saved")
+        deleted = False
+        for path in paths:
+            if not (path / "index.faiss").is_file():
+                continue
+            # Deleting by document ID never embeds text. Preserve each index's model metadata.
+            vector_db = FAISS.load_local(str(path), global_embeddings_model, index_name="index",
+                                         allow_dangerous_deserialization=True)
+            ids = [key for key, doc in vector_db.docstore._dict.items() if matches_document_id(doc.metadata, doc_id)]
+            if ids:
+                vector_db.delete(ids)
+                vector_db.save_local(str(path), index_name="index")
+                deleted = True
 
         # 4. Clean up parent store if exists
         try:
@@ -852,8 +845,10 @@ def delete_document_from_knowledge_base(user_id: str, doc_id: str) -> bool:
         except (IOError, KeyError, RuntimeError) as e:
             logger.warning(f"Parent store cleanup failed (non-fatal): {e}")
 
-        return len(ids_to_delete) > 0
+        return deleted
 
+    except EmbeddingMismatch:
+        raise
     except (OSError, ValueError, RuntimeError) as e:
         logger.error(f"Delete error: {e}", exc_info=True)
         return False
@@ -891,12 +886,7 @@ def get_user_parent_child_retriever(
 
     try:
         # Load FAISS
-        vector_db = FAISS.load_local(
-            user_index_path,
-            global_embeddings_model,
-            index_name="index",
-            allow_dangerous_deserialization=True
-        )
+        vector_db = load_document_index(FAISS, user_index_path, global_embeddings_model)
         base_retriever = vector_db.as_retriever(search_kwargs={"k": k})
 
         if not return_parents:
@@ -928,6 +918,8 @@ def get_user_parent_child_retriever(
     except ImportError:
         logger.warning("Parent store not available, using standard retriever")
         return vector_db.as_retriever(search_kwargs={"k": k})
+    except EmbeddingMismatch:
+        raise
     except Exception as e:
         logger.error(f"Error creating parent-child retriever: {e}", exc_info=True)
         return None

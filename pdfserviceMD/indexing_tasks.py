@@ -297,6 +297,10 @@ async def process_document_images(
         Number of images processed.
     """
     try:
+        from core.runtime_config import get_runtime_provider_config
+        if get_runtime_provider_config().image_caption_provider == "disabled":
+            logger.info("Image captions disabled; continuing document indexing")
+            return 0
         # 1. Extract image paths from markdown
         image_data = extract_images_from_markdown(markdown_text, user_folder)
 

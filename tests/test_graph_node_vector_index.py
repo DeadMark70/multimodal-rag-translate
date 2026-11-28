@@ -68,7 +68,7 @@ class _RetryOnceEmbeddings:
 
 
 @pytest.mark.asyncio
-async def test_sync_node_vector_index_reuses_unchanged_signatures() -> None:
+async def test_sync_node_vector_index_reuses_unchanged_signatures(monkeypatch) -> None:
     upload_root = _workspace_upload_root("graph_node_vector_sync")
     fake_embeddings = _FakeEmbeddings()
 
@@ -91,13 +91,19 @@ async def test_sync_node_vector_index_reuses_unchanged_signatures() -> None:
         second = await sync_node_vector_index(user_id="vector-user", store=store)
 
         reloaded = GraphStore("vector-user")
+        assert fake_embeddings.doc_calls == first_doc_calls
+        monkeypatch.setenv("PRIVACY_DEPLOYMENT_MODE", "local_ai_only")
+        assert store.get_node_vector_sync_status().index_state == "stale"
+        stale = await search_nodes_by_vector(store=store, query="nnU-Net")
+        assert stale.index_state == "stale" and not stale.node_ids
+        rebuilt = await sync_node_vector_index(user_id="vector-user", store=store)
+        assert rebuilt["changed_count"] == 1
 
     assert first["index_state"] == "ready"
     assert first["changed_count"] == 1
     assert second["index_state"] == "ready"
     assert second["changed_count"] == 0
     assert second["reused_count"] == 1
-    assert fake_embeddings.doc_calls == first_doc_calls
     assert reloaded.node_vector_dirty is False
 
 

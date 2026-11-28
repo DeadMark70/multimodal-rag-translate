@@ -24,6 +24,8 @@ from core.llm_factory import get_llm_usage_metrics
 from core.llm_usage_context import llm_accounting_phase
 from core.llm_response import final_answer_text, safe_validation_fields
 from core.prompt_loader import format_prompt
+from core.runtime_config import get_runtime_provider_config
+from core.structured_output import is_local_llm
 from data_base.document_metadata import get_document_id
 from data_base.rag_pipeline_schemas import GeneratedRagAnswer
 from data_base.repository import fetch_document_filenames
@@ -212,7 +214,8 @@ async def generate_legacy_answer_from_evidence(
         + "\n\n".join(chunks)
         for filename, chunks in chunks_by_doc.items()
     ]
-    image_list = list(image_paths)[:3]
+    runtime = get_runtime_provider_config()
+    image_list = list(image_paths)[:3] if not is_local_llm(llm) and runtime.image_caption_provider != "disabled" else []
     encoded_images = [
         image
         for image in await asyncio.gather(

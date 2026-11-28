@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 class StructureAnalyzer:
     """
-    Analyzes PDF structure and extracts text/visual elements via Datalab API.
+    Extracts PDF text and figures with local Marker in local-only mode, or with Datalab.
     
     Falls back to local image processing for visual element cropping.
     """
@@ -41,9 +41,6 @@ class StructureAnalyzer:
     def __init__(self, datalab_provider: Optional[DatalabProvider] = None) -> None:
         """Initializes the StructureAnalyzer."""
         self._datalab_provider = datalab_provider or get_datalab_provider()
-        if not self._datalab_provider.is_configured():
-            logger.warning("DATALAB_API_KEY not set! Layout analysis may fail.")
-        logger.info("StructureAnalyzer initialized (Datalab API mode)")
 
     def _extract_figure_context(
         self,
@@ -285,6 +282,20 @@ class StructureAnalyzer:
         Raises:
             ValueError: If PDF conversion fails.
         """
+        from core.runtime_config import get_runtime_provider_config
+
+        if get_runtime_provider_config().privacy_mode == "local_ai_only":
+            from pdfserviceMD.local_marker_service import ocr_with_local_marker
+            from pdfserviceMD.translation_chunker import split_by_page_markers
+            from pdfserviceMD.image_processor import create_visual_elements, extract_images_from_markdown
+
+            markdown = ocr_with_local_marker(pdf_path)
+            return ExtractedDocument(
+                doc_id=doc_id, user_id=user_id,
+                text_chunks=[TextChunk(page_number=page, content=content, chunk_id=str(uuid4()))
+                             for page, content in split_by_page_markers(markdown)],
+                visual_elements=create_visual_elements(extract_images_from_markdown(markdown, output_base_dir)),
+            )
         visuals_dir = os.path.normpath(os.path.join(output_base_dir, "visuals"))
         os.makedirs(visuals_dir, exist_ok=True)
 

@@ -60,7 +60,11 @@ class DatalabProvider(Protocol):
 class RealLLMProvider:
     """Production LLM provider backed by core.llm_factory."""
 
-    provider_name = "google"
+    @property
+    def provider_name(self) -> str:
+        from core.runtime_config import get_runtime_provider_config
+
+        return get_runtime_provider_config().default_llm_provider
 
     def get_llm(self, purpose: LLMPurpose, model_name: Optional[str] = None) -> Any:
         return get_real_llm(purpose, model_name=model_name)
@@ -290,6 +294,18 @@ def bind_json_schema(llm: Any, *, schema: dict[str, Any]) -> Any:
     binder = getattr(llm, "bind", None)
     if not callable(binder):
         raise ProviderError("LLM provider does not support native JSON schema binding")
+    from core.structured_output import is_local_llm
+    from core.runtime_config import get_runtime_provider_config
+
+    if is_local_llm(llm):
+        mode = get_runtime_provider_config().structured_mode
+        if mode == "prompt_only":
+            return llm
+        if mode == "json_object":
+            return binder(response_format={"type": "json_object"})
+        return binder(response_format={"type": "json_schema", "json_schema": {
+            "name": "structured_output", "schema": schema, "strict": False,
+        }})
     return binder(
         response_mime_type="application/json",
         response_json_schema=schema,

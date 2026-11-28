@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
 import numpy as np
+from core.runtime_config import GOOGLE_EMBEDDING_MODEL, get_runtime_provider_config
 import httpcore
 import httpx
 from langchain_community.vectorstores import FAISS
@@ -251,6 +252,22 @@ def _node_signature(node: GraphNode) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _embedding_identity() -> dict[str, str]:
+    cfg = get_runtime_provider_config()
+    return {"embedding_provider": cfg.embedding_provider, "embedding_model": cfg.embedding_model}
+
+
+def _matches_embedding(meta: dict[str, Any]) -> bool:
+    legacy = {"embedding_provider": "google", "embedding_model": GOOGLE_EMBEDDING_MODEL}
+    return all(meta.get(key, legacy[key]) == value for key, value in _embedding_identity().items())
+
+
+def node_vector_model_changed(store: GraphStore) -> bool:
+    """Project an index from a previous deployment as stale before the next search."""
+    path = store._get_node_vector_meta_path()
+    return path.is_file() and not _matches_embedding(_load_json(path))
+
+
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
@@ -423,7 +440,7 @@ async def sync_node_vector_index(
 
             map_payload = _load_json(active_store._get_node_vector_map_path())
             previous_nodes = map_payload.get("nodes", {})
-            if not isinstance(previous_nodes, dict):
+            if not isinstance(previous_nodes, dict) or not _matches_embedding(map_payload):
                 previous_nodes = {}
 
             node_records: dict[str, dict[str, Any]] = {}
@@ -536,6 +553,7 @@ async def sync_node_vector_index(
             )
 
             map_payload = {
+                **_embedding_identity(),
                 "version": _NODE_VECTOR_MAP_VERSION,
                 "index_name": NODE_VECTOR_INDEX_NAME,
                 "updated_at": _utc_now_iso(),
@@ -545,6 +563,7 @@ async def sync_node_vector_index(
 
             vector_dim = len(node_records[ordered_node_ids[0]]["embedding"]) if ordered_node_ids else 0
             meta_payload = {
+                **_embedding_identity(),
                 "index_name": NODE_VECTOR_INDEX_NAME,
                 "index_state": "ready",
                 "updated_at": _utc_now_iso(),
@@ -704,6 +723,10 @@ async def search_nodes_by_vector(
             fallback_reason="node_vector_index_missing",
         )
 
+    meta = _load_json(store._get_node_vector_meta_path())
+    if not _matches_embedding(meta):
+        return NodeVectorSearchResult(node_ids=[], vector_hit_count=0, index_state="stale",
+                                      fallback_reason="embedding_model_changed")
     embeddings_model = await _ensure_embeddings_model()
     if embeddings_model is None:
         return NodeVectorSearchResult(
@@ -758,6 +781,13 @@ async def search_nodes_by_vector(
             fallback_reason="query_embedding_failed",
         )
 
+    dimension = meta.get("vector_dim")
+    index_dimension = getattr(getattr(faiss_store, "index", None), "d", None)
+    if (dimension and len(query_vector) != dimension) or (
+        isinstance(index_dimension, int) and len(query_vector) != index_dimension
+    ) or not _matches_embedding(map_payload):
+        return NodeVectorSearchResult(node_ids=[], vector_hit_count=0, index_state="stale",
+                                      fallback_reason="embedding_index_mismatch")
     effective_top_k = min(top_k or node_vector_top_k(), len(node_map))
     fetch_k = min(max(effective_top_k * 3, effective_top_k), len(node_map))
     if fetch_k <= 0:

@@ -1012,25 +1012,8 @@ class AgenticV10PipelineService:
             llm = get_llm(purpose="synthesizer")
             if not hasattr(llm, "with_structured_output"):
                 raise TypeError("StructuredOutputUnavailable")
-            structured_llm = llm.with_structured_output(
-                CoverageAuditResponse,
-                method="json_schema",
-                include_raw=True,
-            )
-            response = await (
-                structured_llm.ainvoke(messages)
-                if hasattr(structured_llm, "ainvoke")
-                else structured_llm.invoke(messages)
-            )
-            parsed = response.get("parsed") if isinstance(response, dict) else response
-            raw = response.get("raw") if isinstance(response, dict) else response
-            if parsed is None:
-                raise ValueError("StructuredOutputInvalid")
-            audit = (
-                parsed
-                if isinstance(parsed, CoverageAuditResponse)
-                else CoverageAuditResponse.model_validate(parsed)
-            )
+            from core.structured_output import invoke_pydantic_structured
+            audit, raw = await invoke_pydantic_structured(llm, CoverageAuditResponse, messages)
             return (
                 audit,
                 _normalize_usage(raw),
