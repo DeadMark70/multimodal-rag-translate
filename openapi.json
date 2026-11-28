@@ -9751,6 +9751,16 @@
               }
             ],
             "title": "Agentic Execution Version"
+          },
+          "v10_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/V10AuditSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -26548,6 +26558,267 @@
         ],
         "title": "UploadPdfResponse",
         "description": "Response model for PDF upload and processing kickoff."
+      },
+      "V10AuditSummary": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "v10_chat_summary_1",
+            "title": "Schema Version",
+            "default": "v10_chat_summary_1"
+          },
+          "response_status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "qualified_partial",
+              "failed"
+            ],
+            "title": "Response Status"
+          },
+          "route": {
+            "type": "string",
+            "title": "Route"
+          },
+          "used_decomposition_fallback": {
+            "type": "boolean",
+            "title": "Used Decomposition Fallback",
+            "default": false
+          },
+          "sub_queries": {
+            "items": {
+              "$ref": "#/components/schemas/V10SubQuerySummary"
+            },
+            "type": "array",
+            "title": "Sub Queries"
+          },
+          "initial_top1_count": {
+            "type": "integer",
+            "title": "Initial Top1 Count",
+            "default": 0
+          },
+          "neighbor_evidence_count": {
+            "type": "integer",
+            "title": "Neighbor Evidence Count",
+            "default": 0
+          },
+          "final_evidence_count": {
+            "type": "integer",
+            "title": "Final Evidence Count",
+            "default": 0
+          },
+          "coverage_validated": {
+            "type": "boolean",
+            "title": "Coverage Validated",
+            "default": false
+          },
+          "coverage_matrix": {
+            "items": {
+              "$ref": "#/components/schemas/V10CoverageRowSummary"
+            },
+            "type": "array",
+            "title": "Coverage Matrix"
+          },
+          "drill_down": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/V10DrillDownSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "response_status",
+          "route"
+        ],
+        "title": "V10AuditSummary"
+      },
+      "V10CoverageRowSummary": {
+        "properties": {
+          "requirement_id": {
+            "type": "string",
+            "title": "Requirement Id"
+          },
+          "entity": {
+            "type": "string",
+            "title": "Entity"
+          },
+          "criterion": {
+            "type": "string",
+            "title": "Criterion"
+          },
+          "coverage": {
+            "type": "string",
+            "enum": [
+              "supported",
+              "partial",
+              "missing"
+            ],
+            "title": "Coverage"
+          },
+          "reference_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reference Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requirement_id",
+          "entity",
+          "criterion",
+          "coverage"
+        ],
+        "title": "V10CoverageRowSummary"
+      },
+      "V10DrillDownSourceSummary": {
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "title": "Reference Id"
+          },
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reference_id",
+          "doc_id"
+        ],
+        "title": "V10DrillDownSourceSummary"
+      },
+      "V10DrillDownSummary": {
+        "properties": {
+          "attempted": {
+            "type": "boolean",
+            "title": "Attempted"
+          },
+          "priority_gap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/V10PriorityGapSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "query": {
+            "type": "string",
+            "title": "Query",
+            "default": ""
+          },
+          "new_evidence_count": {
+            "type": "integer",
+            "title": "New Evidence Count",
+            "default": 0
+          },
+          "added_sources": {
+            "items": {
+              "$ref": "#/components/schemas/V10DrillDownSourceSummary"
+            },
+            "type": "array",
+            "title": "Added Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempted"
+        ],
+        "title": "V10DrillDownSummary"
+      },
+      "V10PriorityGapSummary": {
+        "properties": {
+          "requirement_id": {
+            "type": "string",
+            "title": "Requirement Id"
+          },
+          "missing_information": {
+            "type": "string",
+            "title": "Missing Information"
+          },
+          "retrieval_query": {
+            "type": "string",
+            "title": "Retrieval Query"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requirement_id",
+          "missing_information",
+          "retrieval_query"
+        ],
+        "title": "V10PriorityGapSummary"
+      },
+      "V10SubQuerySummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "target_entity": {
+            "type": "string",
+            "title": "Target Entity",
+            "default": ""
+          },
+          "focus": {
+            "type": "string",
+            "title": "Focus"
+          },
+          "query": {
+            "type": "string",
+            "title": "Query"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "focus",
+          "query"
+        ],
+        "title": "V10SubQuerySummary"
       },
       "V9AgentBehaviorMetrics": {
         "properties": {

@@ -35,6 +35,8 @@ def test_http_chat_scope_reaches_async_answer_and_stream(monkeypatch, path):
     async def answer(**kwargs):
         await asyncio.sleep(0)
         _assert_chat_settings()
+        if kwargs["progress_callback"]:
+            await kwargs["progress_callback"]("retrieval", {"internal_count": 2})
         return "answer", []
 
     async def agentic_stream(**kwargs):
@@ -55,6 +57,11 @@ def test_http_chat_scope_reaches_async_answer_and_stream(monkeypatch, path):
         response = client.post("/rag" + path, json={"question": "question"})
     assert response.status_code == 200
     assert "answer" in response.text
+    assert "v10_summary" not in response.text
+    assert "internal_count" not in response.text
+    if path == "/ask/stream":
+        assert "event: phase_update" in response.text
+        assert '"details"' not in response.text
     assert current_llm_runtime_overrides() == {}
 
 

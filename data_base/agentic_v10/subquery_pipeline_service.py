@@ -182,13 +182,18 @@ class AgenticV10PipelineService:
         start = time.perf_counter()
         trace_id = trace_id or str(uuid4())
         question = question.strip()
-        async def progress(stage: str) -> None:
-            if progress_callback is not None:
-                await progress_callback(stage, None)
-
-        await progress("query_expansion")
+        if progress_callback:
+            await progress_callback("query_expansion", {"status": "started"})
         decomposition = await self._decompose(decomposition_question or question)
-        await progress("retrieval")
+        if progress_callback:
+            await progress_callback("retrieval", {
+                "status": "started", "used_fallback": decomposition.used_fallback,
+                "sub_queries": [
+                    {"id": item.id, "target_entity": item.target_entity, "focus": item.focus,
+                     "query": item.query, "status": "searching"}
+                    for item in decomposition.sub_queries
+                ],
+            })
         retriever: Any | None = None
         retriever_error: str | None = None
         try:
@@ -211,11 +216,22 @@ class AgenticV10PipelineService:
                 logger.warning("v10 retrieval failed for %s: %s", item.id, exc)
                 return item, [], type(exc).__name__
 
-        retrieved = await asyncio.gather(*(retrieve_branch(item) for item in decomposition.sub_queries))
+        async def retrieve_with_progress(item: SubQueryItem) -> tuple[SubQueryItem, list[Document], str | None]:
+            result = await retrieve_branch(item)
+            if progress_callback:
+                _, candidates, error = result
+                await progress_callback("retrieval", {"subquery_update": {
+                    "id": item.id, "status": "error" if error else "done",
+                    "candidate_count": len(candidates),
+                }})
+            return result
+
+        retrieved = await asyncio.gather(*(retrieve_with_progress(item) for item in decomposition.sub_queries))
         reranker = self._reranker or DocumentReranker.get_instance()
         selected: list[tuple[Document, float, SubQueryItem]] = []
         branches: list[dict[str, Any]] = []
-        await progress("reranking")
+        if progress_callback:
+            await progress_callback("reranking", {"status": "started", "branch_count": len(retrieved)})
         for item, candidates, retrieval_error in retrieved:
             rerank_error: str | None = None
             rerank_started = time.perf_counter()
@@ -331,7 +347,12 @@ class AgenticV10PipelineService:
             overview=overview,
             context_text=context_text,
         )
-        await progress("coverage_check")
+        if progress_callback:
+            await progress_callback("coverage_check", {
+                "status": "started", "initial_top1_count": len(top1_records),
+                "neighbor_evidence_count": len(context_records) - len(top1_records),
+                "initial_evidence_count": len(context_records), "source_doc_count": len(source_doc_ids),
+            })
         audit, audit_usage, audit_error, audit_latency_ms = (
             await self._coverage_audit(audit_messages)
             if initial_context_entries
@@ -374,27 +395,44 @@ class AgenticV10PipelineService:
                 for requirement in audit.requirements
             )
         )
+        async def report_answer_generation() -> None:
+            if progress_callback:
+                await progress_callback("answer_generation", {
+                    "status": "started", "route": route, "final_evidence_count": len(final_context_entries),
+                    "drill_down_new_evidence_count": drill_down["new_evidence_count"] if drill_down else 0,
+                })
+
         if not initial_context_entries:
             answer = "目前知識庫沒有可用的相關證據，因此無法根據文件回答此問題。請補充或上傳相關文獻後再試。"
             response_status = "qualified_partial"
         elif not reference_validation["validated"] and not can_drill_down:
             route = "audit_fallback_raw_synthesis"
-            await progress("answer_generation")
+            await report_answer_generation()
             synthesis_messages = self._synthesis_messages(question, overview, context_text)
             answer, synthesis_usage, synthesis_error, synthesis_validation_fields = await self._synthesize(
                 synthesis_messages
             )
             response_status = "qualified_partial"
         elif audit.needs_drill_down == 0:
-            await progress("answer_generation")
             route = "audit_answer"
+            await report_answer_generation()
             answer = str(audit.answer).strip()
             synthesis_messages = audit_messages
             synthesis_usage = audit_usage
             response_status = "complete"
         else:
             route = "conditional_drill_down"
-            await progress("drilldown")
+            if progress_callback:
+                matrix = audit.entity_criterion_matrix
+                await progress_callback("drilldown", {
+                    "status": "searching",
+                    "coverage_summary": {
+                        "total_requirements": len(audit.requirements),
+                        **{f"{state}_count": sum(cell.coverage == state for cell in matrix)
+                           for state in ("supported", "partial", "missing")},
+                    },
+                    "priority_gap": audit.priority_gap.model_dump(),
+                })
             ledger_reference_ids = set(reference_validation["ledger_reference_ids"])
             final_context_entries = [
                 entry
@@ -414,7 +452,7 @@ class AgenticV10PipelineService:
             final_context_entries.extend(drill_entries)
             final_context_text = self._render_context_entries(final_context_entries)
             if final_context_entries:
-                await progress("answer_generation")
+                await report_answer_generation()
                 synthesis_messages = self._drilldown_synthesis_messages(
                     question=question,
                     matrix=audit.entity_criterion_matrix,

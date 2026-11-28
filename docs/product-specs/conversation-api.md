@@ -5,6 +5,8 @@
 - List conversations for the current user.
 - Create, read, update, and delete conversation records.
 - Append messages to an existing conversation.
+- V10 assistant messages can retain their public `v10_summary` in message
+  metadata alongside their citations so the initial coverage audit can be reopened.
 
 ## Acceptance Notes
 

@@ -37,7 +37,10 @@ def test_v10_chat_reuses_pipeline_history_and_original_references(
         documents=documents,
         agent_trace={
             "agentic_v10": {
-                "context_pack": {"final_reference_ids": ["[Ref 1]", "[Ref 5]"]}
+                "context_pack": {"final_reference_ids": ["[Ref 1]", "[Ref 5]"], "rendered_context": "private"},
+                "response_status": "complete",
+                "decomposition": {"sub_queries": [{"id": "SQ1", "query": "speed", "focus": "speed"}]},
+                "coverage_audit": {"route": "audit_answer", "prompt_messages": ["private"]},
             }
         },
     )
@@ -57,7 +60,7 @@ def test_v10_chat_reuses_pipeline_history_and_original_references(
                 "drilldown",
                 "answer_generation",
             ):
-                await kwargs["progress_callback"](stage, None)
+                await kwargs["progress_callback"](stage, {"status": "started"})
         return original
 
     pipeline = AsyncMock(side_effect=execute)
@@ -87,6 +90,7 @@ def test_v10_chat_reuses_pipeline_history_and_original_references(
         )
     assert reply.status_code == 200
     if streaming:
+        assert '"details": {"status": "started"}' in reply.text
         assert '"stage": "coverage_check"' in reply.text
         assert '"stage": "drilldown"' in reply.text
         events = reply.text.replace("\r\n", "\n").split("\n\n")
@@ -103,6 +107,8 @@ def test_v10_chat_reuses_pipeline_history_and_original_references(
     assert payload["answer"] == original.answer
     assert payload["agentic_execution_version"] == "v10"
     assert payload["metrics"] is None
+    assert payload["v10_summary"]["sub_queries"][0]["id"] == "SQ1"
+    assert "private" not in reply.text
     assert [
         (item["reference_id"], item["filename"], item["page"])
         for item in payload["sources"]

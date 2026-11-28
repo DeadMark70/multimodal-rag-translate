@@ -227,6 +227,57 @@ class AskResponse(BaseModel):
     sources: List[str] = Field(default_factory=list)
 
 
+class V10SubQuerySummary(BaseModel):
+    id: str
+    target_entity: str = ""
+    focus: str
+    query: str
+
+
+class V10CoverageRowSummary(BaseModel):
+    requirement_id: str
+    entity: str
+    criterion: str
+    coverage: Literal["supported", "partial", "missing"]
+    reference_ids: list[str] = Field(default_factory=list)
+
+
+class V10PriorityGapSummary(BaseModel):
+    requirement_id: str
+    missing_information: str
+    retrieval_query: str
+
+
+class V10DrillDownSourceSummary(BaseModel):
+    reference_id: str
+    doc_id: str
+    filename: str | None = None
+    page: int | None = Field(default=None, ge=1)
+
+
+class V10DrillDownSummary(BaseModel):
+    attempted: bool
+    priority_gap: V10PriorityGapSummary | None = None
+    query: str = ""
+    new_evidence_count: int = 0
+    added_sources: list[V10DrillDownSourceSummary] = Field(default_factory=list)
+
+
+class V10AuditSummary(BaseModel):
+    schema_version: Literal["v10_chat_summary_1"] = "v10_chat_summary_1"
+    response_status: Literal["complete", "qualified_partial", "failed"]
+    route: str
+    used_decomposition_fallback: bool = False
+    sub_queries: list[V10SubQuerySummary] = Field(default_factory=list)
+    initial_top1_count: int = 0
+    neighbor_evidence_count: int = 0
+    final_evidence_count: int = 0
+    coverage_validated: bool = False
+    coverage_matrix: list[V10CoverageRowSummary] = Field(default_factory=list)
+    drill_down: V10DrillDownSummary | None = None
+    latency_ms: float | None = None
+
+
 class EnhancedAskResponse(BaseModel):
     """
     Enhanced response with detailed sources and metrics.
@@ -244,4 +295,5 @@ class EnhancedAskResponse(BaseModel):
     sources: List[SourceDetail] = Field(default_factory=list)
     metrics: Optional[EvaluationMetrics] = None
     agentic_execution_version: Literal["v10"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    v10_summary: V10AuditSummary | None = Field(default=None, exclude_if=lambda value: value is None)
 

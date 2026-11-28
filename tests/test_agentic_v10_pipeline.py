@@ -204,8 +204,13 @@ async def test_v10_audit_answer_uses_native_schema_and_raw_b_context(chat_contex
     if chat_context:
         decomposer.decompose.assert_awaited_once_with("Earlier turn: Model A. Compare the models")
         assert [call.args[0] for call in progress.await_args_list] == [
-            "query_expansion", "retrieval", "reranking", "coverage_check", "answer_generation",
+            "query_expansion", "retrieval", "retrieval", "retrieval", "reranking", "coverage_check", "answer_generation",
         ]
+        details = [call.args[1] for call in progress.await_args_list]
+        assert [item["status"] for item in details[1]["sub_queries"]] == ["searching", "searching"]
+        assert {d["subquery_update"]["id"] for d in details[2:4]} == {"SQ1", "SQ2"}
+        assert all(d["subquery_update"]["candidate_count"] == 1 for d in details[2:4])
+        assert details[-1]["route"] == "audit_answer"
     trace = result.agent_trace or {}
     v10 = trace["agentic_v10"]
     assert trace["agentic_execution_version"] == "v10"
@@ -355,7 +360,15 @@ async def test_v10_runs_one_drill_down_and_final_only_receives_ledger_sources(in
         patch("data_base.agentic_v10.subquery_pipeline_service.load_user_vector_documents_async", new=AsyncMock(return_value=[initial_neighbor, initial])),
         patch("data_base.agentic_v10.subquery_pipeline_service.get_llm", side_effect=[audit_llm, final_llm]),
     ):
-        result = await service.execute(question="What are the Table 3 values?", user_id="user-1")
+        progress = AsyncMock()
+        result = await service.execute(question="What are the Table 3 values?", user_id="user-1", progress_callback=progress)
+
+    stages = [call.args for call in progress.await_args_list]
+    assert [stage for stage, _ in stages] == [
+        "query_expansion", "retrieval", "retrieval", "reranking", "coverage_check", "drilldown", "answer_generation",
+    ]
+    assert stages[-2][1]["priority_gap"]["requirement_id"] == "R1"
+    assert stages[-1][1]["drill_down_new_evidence_count"] == 2
 
     v10 = result.agent_trace["agentic_v10"]
     assert v10["coverage_audit"]["route"] == "conditional_drill_down"
@@ -611,9 +624,15 @@ async def test_v10_keeps_failed_retrieval_branches_in_partial_trace() -> None:
         "data_base.agentic_v10.subquery_pipeline_service.get_user_retriever_async",
         new=AsyncMock(side_effect=RuntimeError("offline")),
     ):
-        result = await service.execute(question="Unknown subject", user_id="user-1")
+        progress = AsyncMock()
+        result = await service.execute(question="Unknown subject", user_id="user-1", progress_callback=progress)
 
     trace = result.agent_trace or {}
+    updates = [details["subquery_update"] for _, details in (call.args for call in progress.await_args_list)
+               if "subquery_update" in details]
+    assert sorted((item["id"], item["status"], item["candidate_count"]) for item in updates) == [
+        ("SQ1", "error", 0), ("SQ2", "error", 0),
+    ]
     assert trace["response_status"] == "qualified_partial"
     assert {branch["retrieval_error"] for branch in trace["agentic_v10"]["branches"]} == {"RuntimeError"}
 

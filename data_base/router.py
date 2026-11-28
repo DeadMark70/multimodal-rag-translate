@@ -43,7 +43,7 @@ from data_base.schemas_deep_research import (
 from data_base.schemas_agentic_chat import AgenticBenchmarkStreamRequest
 from data_base.deep_research_service import get_deep_research_service
 from data_base.agentic_chat_service import get_agentic_chat_service
-from data_base.agentic_v10.chat import answer_agentic_chat
+from data_base.agentic_v10.chat import answer_agentic_chat, build_v10_chat_summary
 from data_base.sse_events import (
     ErrorData,
     PhaseUpdateData,
@@ -181,6 +181,8 @@ async def _run_contextual_ask(
                 sources=source_details,
                 metrics=None,
                 agentic_execution_version="v10" if request.rag_mode == "agentic_v10" else None,
+                v10_summary=build_v10_chat_summary(rag_result.agent_trace, source_details=source_details)
+                if request.rag_mode == "agentic_v10" else None,
             )
 
         logger.info("Running Self-RAG evaluation with reused documents...")
@@ -243,12 +245,12 @@ async def _run_contextual_ask(
         ) from e
 
 
-async def _emit_ask_phase(queue: "asyncio.Queue[dict | None]", stage: str, _: dict | None = None) -> None:
+async def _emit_ask_phase(queue: "asyncio.Queue[dict | None]", stage: str, details: dict | None = None) -> None:
     """Emit a phase_update event for chat ask streaming."""
     await queue.put(
         format_sse_event(
             SSEEventType.PHASE_UPDATE,
-            PhaseUpdateData(stage=stage, label=_ASK_PHASE_LABELS.get(stage)),
+            PhaseUpdateData(stage=stage, label=_ASK_PHASE_LABELS.get(stage), details=details),
         )
     )
 
@@ -355,7 +357,9 @@ async def ask_question_with_context_stream(
                     request=request,
                     background_tasks=background_tasks,
                     user_id=user_id,
-                    progress_callback=lambda stage, details=None: _emit_ask_phase(queue, stage, details),
+                    progress_callback=lambda stage, details=None: _emit_ask_phase(
+                        queue, stage, details if request.rag_mode == "agentic_v10" else None,
+                    ),
                 )
                 await queue.put(format_sse_event(SSEEventType.COMPLETE, response))
             except AppError as exc:

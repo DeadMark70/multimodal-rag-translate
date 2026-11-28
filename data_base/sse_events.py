@@ -54,6 +54,7 @@ class PhaseUpdateData(BaseModel):
     """Data for generic phase_update events."""
     stage: str
     label: Optional[str] = None
+    details: dict[str, Any] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class TaskStartData(BaseModel):

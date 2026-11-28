@@ -2,6 +2,13 @@
 
 ## V10 chat (2026-10-18)
 
+V10 streaming publishes the subqueries at retrieval start, then one
+`subquery_update` per finished branch. The optional drill-down event identifies
+the priority gap. Answer generation reports the number of newly retrieved items.
+Both ask endpoints project the V10 trace into the versioned `v10_summary` field
+for chat. It contains the initial coverage matrix, final evidence counts and
+the original reference IDs. Full prompts and evidence text stay in the internal trace.
+
 `/rag/ask` and `/rag/ask/stream` accept `rag_mode="agentic_v10"`. They invoke the
 same `AgenticV10PipelineService` used by Evaluation Center, then return ordinary
 chat answers/citations. Bounded conversation history goes only to query
